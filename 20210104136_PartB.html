@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html>
+<body style="margin:0; background: #000a1a;">
+<canvas id="glcanvas" width="700" height="600"></canvas>
+<div style="color: #4dc3ff; padding: 10px; font-family: Arial; background: rgba(0,0,0,0.7);">
+  🌊 <strong>Underwater Scene Controls:</strong>
+  <br>• <kbd>W</kbd> - Toggle water current waves
+  <br>• <kbd>B</kbd> - Toggle bubble effects  
+  <br>• <kbd>L</kbd> - Toggle bioluminescence
+  <br>• <kbd>S</kbd> - Toggle fish swimming
+  <br>• <kbd>Space</kbd> - Spawn bubble burst
+</div>
+<script>
+const gl = glcanvas.getContext('webgl');
+
+// === Shaders ===
+const vs = gl.createShader(gl.VERTEX_SHADER);
+gl.shaderSource(vs, `
+attribute vec2 position;
+attribute vec3 color;
+attribute float vertexType; // 0=coral, 1=fish, 2=bubble, 3=seaweed
+varying vec3 vColor;
+uniform float time;
+uniform float waveStrength;
+uniform float bubbleEffect;
+uniform float bioLuminescence;
+uniform float fishSwim;
+uniform vec2 burstCenter;
+uniform float burstStrength;
+
+void main(){
+  vec2 pos = position;
+  vec3 finalColor = color;
+  
+  // Water current effects - different for each object type
+  if(vertexType < 0.5) { // Coral
+    float sway = waveStrength * 0.03 * sin(time * 2.0 + pos.x * 8.0) * (pos.y + 1.0);
+    pos.x += sway;
+    
+    // Bioluminescence pulse for coral
+    if(bioLuminescence > 0.5) {
+      float pulse = 0.5 + 0.5 * sin(time * 4.0 + length(pos) * 10.0);
+      finalColor += vec3(0.3 * pulse, 0.6 * pulse, 0.8 * pulse);
+    }
+  }
+  else if(vertexType < 1.5) { // Fish
+    if(fishSwim > 0.5) {
+      // Swimming motion - figure-8 pattern
+      float swimTime = time * 1.5;
+      pos.x += 0.2 * sin(swimTime) * cos(swimTime * 0.5);
+      pos.y += 0.1 * sin(swimTime * 2.0);
+    }
+    
+    // Fish color shimmer
+    float shimmer = 0.3 * sin(time * 6.0 + pos.x * 15.0);
+    finalColor += vec3(shimmer * 0.5, shimmer * 0.8, shimmer);
+  }
+  else if(vertexType < 2.5) { // Bubbles
+    if(bubbleEffect > 0.5) {
+      // Bubble rising and floating
+      float bubbleTime = time * 2.0 + position.x * 3.0;
+      pos.y += mod(bubbleTime, 3.0) - 1.5; // Rising motion
+      pos.x += 0.05 * sin(bubbleTime * 4.0); // Wobble
+    }
+    
+    // Burst effect
+    float distToBurst = length(pos - burstCenter);
+    if(burstStrength > 0.1 && distToBurst < 0.3) {
+      vec2 burstDir = normalize(pos - burstCenter);
+      pos += burstDir * burstStrength * 0.2;
+      finalColor *= 1.5; // Brighten during burst
+    }
+    
+    finalColor.b = min(finalColor.b + 0.4, 1.0); // Make bubbles more blue
+  }
+  else { // Seaweed (vertexType >= 2.5)
+    float seaweedSway = waveStrength * 0.08 * sin(time * 1.5 + pos.x * 6.0) * 
+                       pow((pos.y + 1.0) * 0.5, 2.0); // More sway at top
+    pos.x += seaweedSway;
+    
+    // Seaweed color shift
+    finalColor.g = min(finalColor.g + 0.2 * sin(time + pos.y * 5.0), 1.0);
+  }
+  
+  // Global underwater lighting effect
+  float depth = (1.0 - pos.y) * 0.5;
+  finalColor *= 1.0 - depth * 0.3; // Darker at bottom
+  
+  gl_Position = vec4(pos, 0.0, 1.0);
+  vColor = finalColor;
+}
+`);
+gl.compileShader(vs);
+
+const fs = gl.createShader(gl.FRAGMENT_SHADER);
+gl.shaderSource(fs, `
+precision mediump float;
+varying vec3 vColor;
+void main(){
+  gl_FragColor = vec4(vColor, 0.8);
+}
+`);
+gl.compileShader(fs);
+
+// === Program Setup ===
+const program = gl.createProgram();
+gl.attachShader(program, vs);
+gl.attachShader(program, fs);
+gl.linkProgram(program);
+gl.useProgram(program);
+
+// === Scene Creation ===
+let positions = [];
+let colors = [];
+let vertexTypes = [];
+
+// Coral reef creation
+function createCoral(centerX, centerY, branches, size, hue) {
+  const startIdx = positions.length / 2;
+  
+  // Main coral structure - tree-like
+  for(let branch = 0; branch < branches; branch++) {
+    let angle = (branch / branches) * 2 * Math.PI;
+    let branchLength = size * (0.7 + 0.3 * Math.random());
+    
+    // Base
+    positions.push(centerX, centerY);
+    colors.push(
+      0.8 + 0.2 * Math.sin(hue),
+      0.3 + 0.4 * Math.cos(hue * 1.2),
+      0.4 + 0.3 * Math.sin(hue * 0.8)
+    );
+    vertexTypes.push(0); // Coral type
+    
+    // Branch tip
+    positions.push(
+      centerX + branchLength * Math.cos(angle),
+      centerY + branchLength * Math.sin(angle)
+    );
+    colors.push(
+      0.9 + 0.1 * Math.sin(hue + angle),
+      0.4 + 0.5 * Math.cos(hue + angle),
+      0.5 + 0.4 * Math.sin(hue + angle * 1.5)
+    );
+    vertexTypes.push(0);
+    
+    // Side branch
+    positions.push(
+      centerX + branchLength * 0.6 * Math.cos(angle + 0.5),
+      centerY + branchLength * 0.6 * Math.sin(angle + 0.5)
+    );
+    colors.push(
+      0.7 + 0.3 * Math.sin(hue + angle + 1),
+      0.5 + 0.3 * Math.cos(hue + angle + 1),
+      0.6 + 0.2 * Math.sin(hue + angle + 1)
+    );
+    vertexTypes.push(0);
+  }
+  
+  return (positions.length / 2) - startIdx;
+}
+
+// Fish creation
+function createFish(centerX, centerY, size, hue) {
+  const fishVertices = [
+    // Fish body (triangle fan)
+    [0, 0],           // Center
+    [0.8, 0],         // Nose
+    [0.3, 0.5],       // Top
+    [-0.2, 0.3],      // Back top
+    [-0.6, 0],        // Tail
+    [-0.2, -0.3],     // Back bottom
+    [0.3, -0.5],      // Bottom
+    [0.8, 0]          // Close the fan
+  ];
+  
+  fishVertices.forEach((vertex, i) => {
+    positions.push(
+      centerX + vertex[0] * size,
+      centerY + vertex[1] * size
+    );
+    
+    // Fish colors with stripes
+    let stripe = Math.sin(i * 2.0) * 0.2;
+    colors.push(
+      0.9 + stripe + 0.1 * Math.sin(hue),
+      0.6 + stripe + 0.3 * Math.cos(hue * 1.3),
+      0.2 + stripe + 0.5 * Math.sin(hue * 0.7)
+    );
+    vertexTypes.push(1); // Fish type
+  });
+  
+  return fishVertices.length;
+}
+
+// Bubble creation
+function createBubbles(count) {
+  for(let i = 0; i < count; i++) {
+    let x = -1 + Math.random() * 2;
+    let y = -1 + Math.random() * 0.5; // Start from bottom
+    let size = 0.02 + Math.random() * 0.03;
+    
+    // Create small bubble circles
+    for(let j = 0; j <= 8; j++) {
+      let angle = (j / 8) * 2 * Math.PI;
+      positions.push(
+        x + (j === 0 ? 0 : size * Math.cos(angle)),
+        y + (j === 0 ? 0 : size * Math.sin(angle))
+      );
+      
+      let alpha = 0.7 + 0.3 * Math.random();
+      colors.push(0.8 * alpha, 0.9 * alpha, 1.0 * alpha);
+      vertexTypes.push(2); // Bubble type
+    }
+  }
+}
+
+// Seaweed creation
+function createSeaweed(x, height, segments) {
+  let currentY = -1;
+  let currentX = x;
+  let segmentHeight = height / segments;
+  
+  for(let i = 0; i <= segments; i++) {
+    // Create wavy seaweed segments
+    let sway = 0.02 * Math.sin(i * 0.5) * i;
+    
+    positions.push(currentX - 0.02, currentY);
+    positions.push(currentX + sway, currentY);
+    positions.push(currentX + 0.02, currentY);
+    
+    for(let j = 0; j < 3; j++) {
+      colors.push(
+        0.1 + 0.3 * (i / segments),
+        0.4 + 0.4 * (i / segments),
+        0.2 + 0.2 * (i / segments)
+      );
+      vertexTypes.push(3); // Seaweed type
+    }
+    
+    currentY += segmentHeight;
+    currentX += sway;
+  }
+}
+
+// Build the scene
+createCoral(-0.6, -0.5, 6, 0.3, 0);
+createCoral(0.7, -0.4, 5, 0.25, Math.PI);
+createCoral(0, -0.8, 4, 0.2, Math.PI/2);
+
+createFish(0.3, 0.2, 0.15, 0);
+createFish(-0.4, 0.4, 0.12, Math.PI/3);
+createFish(0.6, -0.1, 0.18, Math.PI);
+
+createBubbles(8);
+
+createSeaweed(-0.8, 1.5, 8);
+createSeaweed(0.9, 1.2, 6);
+createSeaweed(-0.2, 1.0, 5);
+
+console.log(`Total vertices: ${positions.length/2}`);
+
+// === Buffers ===
+function setupBuffer(data, size, attributeName) {
+  const buffer = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(data), gl.STATIC_DRAW);
+  
+  const location = gl.getAttribLocation(program, attributeName);
+  gl.enableVertexAttribArray(location);
+  gl.vertexAttribPointer(location, size, gl.FLOAT, false, 0, 0);
+}
+
+setupBuffer(positions, 2, "position");
+setupBuffer(colors, 3, "color");
+setupBuffer(vertexTypes, 1, "vertexType");
+
+// === Uniforms ===
+const uniforms = {
+  time: gl.getUniformLocation(program, "time"),
+  waveStrength: gl.getUniformLocation(program, "waveStrength"),
+  bubbleEffect: gl.getUniformLocation(program, "bubbleEffect"),
+  bioLuminescence: gl.getUniformLocation(program, "bioLuminescence"),
+  fishSwim: gl.getUniformLocation(program, "fishSwim"),
+  burstCenter: gl.getUniformLocation(program, "burstCenter"),
+  burstStrength: gl.getUniformLocation(program, "burstStrength")
+};
+
+// === Animation State ===
+let startTime = Date.now();
+let waveEnabled = false;
+let bubblesEnabled = true;
+let bioEnabled = false;
+let fishSwimming = true;
+let burstCenter = [0, 0];
+let burstStrength = 0;
+
+function draw() {
+  const currentTime = (Date.now() - startTime) / 1000.0;
+  
+  // Ocean gradient background
+  gl.clearColor(0.0, 0.1, 0.3, 1.0);
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  
+  // Set uniforms
+  gl.uniform1f(uniforms.time, currentTime);
+  gl.uniform1f(uniforms.waveStrength, waveEnabled ? 1.0 : 0.0);
+  gl.uniform1f(uniforms.bubbleEffect, bubblesEnabled ? 1.0 : 0.0);
+  gl.uniform1f(uniforms.bioLuminescence, bioEnabled ? 1.0 : 0.0);
+  gl.uniform1f(uniforms.fishSwim, fishSwimming ? 1.0 : 0.0);
+  gl.uniform2f(uniforms.burstCenter, burstCenter[0], burstCenter[1]);
+  gl.uniform1f(uniforms.burstStrength, burstStrength);
+  
+  // Decay burst effect
+  burstStrength *= 0.95;
+  
+  // Draw everything as triangles and triangle fans
+  gl.drawArrays(gl.TRIANGLES, 0, positions.length/2);
+}
+
+// === Controls ===
+window.addEventListener("keydown", e => {
+  const key = e.key.toLowerCase();
+  
+  if(key === 'w') {
+    waveEnabled = !waveEnabled;
+  } else if(key === 'b') {
+    bubblesEnabled = !bubblesEnabled;
+  } else if(key === 'l') {
+    bioEnabled = !bioEnabled;
+  } else if(key === 's') {
+    fishSwimming = !fishSwimming;
+  } else if(key === ' ') {
+    e.preventDefault();
+    burstCenter = [Math.random() * 2 - 1, Math.random() * 2 - 1];
+    burstStrength = 1.0;
+  }
+});
+
+// === Animation Loop ===
+function animate() {
+  draw();
+  requestAnimationFrame(animate);
+}
+
+animate();
+</script>
+</body>
+</html>
